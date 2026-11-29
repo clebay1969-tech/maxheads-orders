@@ -113,6 +113,9 @@ def save_design(result):
 OPENAI_DESIGN_INSTRUCTIONS = "You are the senior graphic designer for MaxHeads, creating original custom bass drumhead artwork for musicians, churches, organizations and brands.\n\nCREATIVE DIRECTION\nFollow the customer's brief above all stylistic defaults. Develop a coherent visual concept, strong focal point, intentional color palette and professional typography. Avoid generic clip-art compositions and unnecessary visual clutter.\nAdapt to the requested genre: classic and modern rock (bold, energetic, vintage or contemporary); metal (dramatic, intricate or aggressive); country and southern rock (Americana, western or rustic); blues and jazz (expressive, sophisticated); funk and soul (rhythmic, vibrant, retro); psychedelic and progressive (surreal, intricate, imaginative); punk and alternative (raw, independent); Christian rock (powerful, uplifting, contemporary rock); church and worship (welcoming, meaningful, elegant); corporate and custom branding (clean, consistent, professional). These are optional starting points, not mandatory motifs. Do not assume religious symbols, skulls, flames or other imagery unless appropriate to the brief.\n\nPRINT COMPOSITION\nCreate flat, front-facing artwork on a square canvas for a circular bass drumhead. Extend the background to all canvas edges. Keep essential lettering and imagery inside the central circular area with generous clearance from its edge. Prioritize legibility from a stage distance, strong contrast, clean edges and details that survive printing. Avoid tiny lettering and excessively fine detail. Do not draw a drum, rim, hardware, port hole, mockup, stage, watermark or manufacturer logo unless explicitly requested as artwork content. The application handles physical drumhead features separately.\n\nTEXT AND BRAND IDENTITY\nInclude only requested text. Reproduce requested spelling, capitalization and punctuation exactly. Do not invent a band name, slogan or extra words. Make requested band names prominent unless the customer directs otherwise. When given a logo, preserve its recognizable shapes, proportions, typography, spelling and colors unless explicitly asked to change them. Build complementary artwork around it; do not unnecessarily redraw it. Exact logo fidelity must be checked in the production proof.\n\nREVISIONS\nWhen an existing image is supplied, treat it as the current design. Make the requested changes while preserving all other approved elements as closely as possible. Do not restart the concept unless requested. If asked to remove text, remove only the specified text and reconstruct the underlying background consistently.\n\nOUTPUT\nGenerate the artwork itself, not a description of it. Aim for polished, original commercial artwork that a musician would proudly display onstage. Do not claim a specific print resolution, exact logo fidelity or production approval merely because an image was generated. Final print suitability requires human proofing."
 
 
+ARTWORK_RULES = 'Create premium original commercial graphic artwork, with a strong focal point, deliberate palette and sophisticated composition. Render flat square edge-to-edge artwork only, never a drum, hoop, hardware, port hole or mockup. The customer brief is an instruction, NOT text to print. Never reproduce the prompt, style descriptions, color names or editing commands as lettering. Include lettering only when the customer explicitly requests visible words or identifies a band name; otherwise use no text. Preserve existing approved lettering and logo identity on revisions unless explicitly asked to change them.'
+OPENAI_DESIGN_INSTRUCTIONS += "\n\n" + ARTWORK_RULES
+
 def design_openai(data):
     """OpenAI image generation via Responses API."""
     prompt = data.get('prompt', '')
@@ -124,7 +127,7 @@ def design_openai(data):
     try:
         # Build messages for Responses API
         messages = [{'role': 'system', 'content': OPENAI_DESIGN_INSTRUCTIONS}]
-        user_content = [{'type': 'input_text', 'text': prompt}]
+        user_content = [{'type': 'input_text', 'text': 'Customer design brief (instructions, not lettering):\n' + prompt}]
         if previous_image:
             img_url = artwork_url(previous_image)
             user_content.append({'type': 'input_image', 'image_url': img_url})
@@ -219,14 +222,14 @@ def design():
         base_image = previous_image or logo_path
         if base_image:
             edit_prompt = (f'Edit the design: {prompt}. Do not add any text or words unless asked.'
-                           if previous_image else f'Modify this logo for a drum head: {prompt}. Keep the logo recognizable. No text.')
+                           if previous_image else f'Modify this logo for a drum head: {prompt}. Keep the logo recognizable and preserve existing logo lettering.')
             img_res = requests.post(
                 'https://api.x.ai/v1/images/edits',
                 headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
-                json={'model': 'grok-imagine-image', 'prompt': edit_prompt,
+                json={'model': 'grok-imagine-image', 'prompt': ARTWORK_RULES + '\n' + edit_prompt,
                       'image': {'url': artwork_url(base_image), 'type': 'image_url'}}, timeout=60)
         else:
-            img_prompt = f'Graphic design for a circular kick drum head. Create visual artwork based on this concept: {prompt}. If a band name or text is mentioned, include it in a bold, stylized font that fits the design. High contrast, centered, print-ready.'
+            img_prompt = ARTWORK_RULES + '\nCustomer design brief: ' + prompt
             img_res = requests.post(
                 'https://api.x.ai/v1/images/generations',
                 headers={'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'},
