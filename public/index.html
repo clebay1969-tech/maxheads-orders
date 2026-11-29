@@ -1208,6 +1208,10 @@
     function acceptDesign(mode) {
       if (designBusy || !designs[mode]) return;
       window.grokImageUrl = designs[mode].url;
+      window.originalDesignLogo = mode === 'logo' ? window.uploadedLogo?.path || null : null;
+      window.proofLogo = null;
+      document.getElementById('proofLogoStatus').textContent = '';
+      document.getElementById('logoUpload').value = '';
       window.designEngine = designs[mode].engine;
       window.uploadedFile = null;
       go('preview');
@@ -1310,6 +1314,10 @@
           const data = await res.json();
           if (data.filename) {
             window.uploadedFile = data;
+            window.originalDesignLogo = null;
+            window.proofLogo = null;
+            document.getElementById('proofLogoStatus').textContent = '';
+            document.getElementById('logoUpload').value = '';
             window.grokImageUrl = null;
             window.designEngine = null;
             zone.style.display = 'none';
@@ -1358,6 +1366,8 @@
         designType: window.uploadedFile ? 'Upload' : 'Grok',
         artworkPath: window.uploadedFile?.path || window.grokImageUrl || null,
         engine: window.uploadedFile ? 'upload' : window.designEngine,
+        proofLogo: window.proofLogo || window.originalDesignLogo || null,
+        originalDesignLogo: window.originalDesignLogo || null,
         customer,
         pickup,
         total
@@ -1566,7 +1576,8 @@
         designType: window.uploadedFile ? 'upload' : 'grok',
         artworkPath: window.uploadedFile?.path || window.grokImageUrl || null,
         engine: window.uploadedFile ? 'upload' : window.designEngine,
-        proofLogo: window.proofLogo || null,
+        proofLogo: window.proofLogo || window.originalDesignLogo || null,
+        originalDesignLogo: window.originalDesignLogo || null,
         customer,
         shipping: 'pickup',
         total: '115',
