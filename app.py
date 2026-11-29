@@ -47,8 +47,19 @@ def protect_test_app():
             {'WWW-Authenticate': 'Basic realm="MaxHeads private test", charset="UTF-8"',
              'Cache-Control': 'no-store'})
 
-UPLOADS = Path(__file__).parent / 'uploads'
-UPLOADS.mkdir(exist_ok=True)
+volume_path = os.getenv('RAILWAY_VOLUME_MOUNT_PATH')
+UPLOADS = Path(volume_path) / 'uploads' if volume_path else Path(__file__).parent / 'uploads'
+UPLOADS.mkdir(parents=True, exist_ok=True)
+
+def local_artwork_link(path):
+    if not path:
+        return ''
+    if path.startswith(('https://', 'http://')):
+        return path
+    domain = os.getenv('RAILWAY_PUBLIC_DOMAIN')
+    base = os.getenv('APP_BASE_URL') or ('https://' + domain if domain else request.host_url)
+    return base.rstrip('/') + '/' + path.lstrip('/')
+
 
 # In-memory orders
 orders = []
@@ -82,7 +93,7 @@ def artwork_url(path):
         return 'data:' + mime + ';base64,' + base64.b64encode(local.read_bytes()).decode('ascii')
     if path.startswith(('https://', 'http://')):
         return path
-    return os.getenv('APP_BASE_URL', 'https://maxheads-orders-production.up.railway.app').rstrip('/') + '/' + path.lstrip('/')
+    return local_artwork_link(path)
 
 
 def save_design(result):
@@ -320,12 +331,11 @@ def send_order_email(order):
     subject = f"New MaxHeads Order — {order['id']}"
     # Build artwork link
     art_path = order.get('artworkPath') or ''
-    art_link = ''
-    if art_path:
-        if art_path.startswith('http'):
-            art_link = art_path
-        else:
-            art_link = request.host_url.rstrip('/') + art_path
+    art_link = local_artwork_link(art_path)
+    proof_link = local_artwork_link(order.get('proofLogo'))
+    original_logo_link = local_artwork_link(order.get('originalDesignLogo'))
+    if original_logo_link == proof_link:
+        original_logo_link = None
 
     heads = order.get('heads') or [{}]
     heads_text = chr(10).join([f"  Head {i+1}: {h.get('size','—')} / Port {h.get('port','—')}" for i, h in enumerate(heads)]) or '  1 head'
@@ -354,7 +364,8 @@ Engine:   {order.get('engine', 'grok')}
 ARTWORK
 {art_link or 'No file — Grok design or text-only'}
 PROOF LOGO
-{(os.getenv('APP_BASE_URL', 'https://maxheads-orders-production.up.railway.app') + order.get('proofLogo')) if order.get('proofLogo') else 'None'}
+{proof_link or 'None'}
+{('ORIGINAL AI INPUT LOGO: ' + original_logo_link) if original_logo_link else ''}
 
 — MaxHeads
 """
@@ -427,6 +438,7 @@ def create_order():
         'artworkPath': data.get('artworkPath'),
         'engine': data.get('engine', 'grok'),
         'proofLogo': data.get('proofLogo'),
+        'originalDesignLogo': data.get('originalDesignLogo'),
         'customer': data.get('customer', {}),
         'shipping': 'Store Pickup' if data.get('pickup') else 'Ground Shipping',
         'pickup': bool(data.get('pickup')),
