@@ -1567,7 +1567,7 @@
         return;
       }
       port.style.display = 'block';
-      const pct = (portSize / size) * 100;
+      const pct = (portSize / size) * 85;
       port.style.width = pct + '%';
       const color = (sections[1]?.querySelector('.chip.selected')?.textContent || 'None').trim().toLowerCase();
       const hasRing = ['black','white','chrome'].includes(color);
@@ -1575,7 +1575,7 @@
       port.style.backgroundColor = '#080808';
       port.style.border = '0';
       const finish = color === 'white' ? '#f5f5f5' : color === 'chrome' ? 'conic-gradient(from 35deg, #f8f8f8, #777, #ddd, #555, #fff, #999, #f8f8f8)' : '#292929';
-      port.style.backgroundImage = hasRing ? `radial-gradient(circle closest-side, #080808 0%, #080808 77%, transparent 79%), ${color === 'chrome' ? finish : `linear-gradient(${finish}, ${finish})`}` : 'none';
+      port.style.backgroundImage = hasRing ? `radial-gradient(circle closest-side, #080808 0%, #080808 80.45%, transparent 82.15%), ${color === 'chrome' ? finish : `linear-gradient(${finish}, ${finish})`}` : 'none';
       port.style.boxShadow = hasRing ? 'inset 0 0 0 1px rgba(0,0,0,.35)' : 'none';
     }
 
