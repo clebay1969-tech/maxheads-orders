@@ -852,6 +852,8 @@
 @keyframes designerPulse {from{transform:scale(.93)}to{transform:scale(1.04)}}
 @media(prefers-reduced-motion:reduce){.designer-wait img{animation:none;}}
 
+
+.head-bg-controls{text-align:center;margin:16px auto 4px;max-width:340px}.head-bg-controls h2{margin:0 0 10px}.bg-swatches{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.bg-swatch{width:34px;height:34px;border:2px solid #888;border-radius:50%;cursor:pointer}.bg-swatch[aria-pressed="true"]{outline:2px solid #e10600;outline-offset:2px}.bg-custom{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:12px;font-size:12px;color:#aaa}.bg-custom input{width:40px;height:32px;padding:2px;background:#222;border:1px solid #666;border-radius:4px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -1058,6 +1060,7 @@
         <button class="tweak-btn" onclick="adjustRotate(-15)">↺</button>
         <button class="tweak-btn" onclick="adjustRotate(15)">ROTATE ↻</button>
       </div>
+      <div class="head-bg-controls"><h2>HEAD BACKGROUND COLOR</h2><div class="bg-swatches"><button type="button" class="bg-swatch" style="background:#111111" data-color="#111111" aria-label="Black" aria-pressed="true" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#ffffff" data-color="#ffffff" aria-label="White" aria-pressed="false" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#c91c24" data-color="#c91c24" aria-label="Red" aria-pressed="false" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#1746a2" data-color="#1746a2" aria-label="Blue" aria-pressed="false" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#63338b" data-color="#63338b" aria-label="Purple" aria-pressed="false" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#237a59" data-color="#237a59" aria-label="Green" aria-pressed="false" onclick="setBg(this.dataset.color)"></button><button type="button" class="bg-swatch" style="background:#e4b92e" data-color="#e4b92e" aria-label="Gold" aria-pressed="false" onclick="setBg(this.dataset.color)"></button></div><label class="bg-custom">CUSTOM COLOR <input type="color" id="headBgPicker" value="#111111" oninput="setBg(this.value)" aria-label="Custom head background color"><span id="headBgHex">#111111</span></label></div>
     </div>
 
     <div class="bottom-bar">
@@ -1378,7 +1381,7 @@
         state: infoInputs[5]?.value || '',
         zip: infoInputs[6]?.value || '',
         band: infoInputs[7]?.value || '',
-        notes: document.getElementById('orderNotes')?.value || ''
+        notes: notesWithBackground()
       };
 
       const orderData = {
@@ -1390,6 +1393,7 @@
         engine: window.uploadedFile ? 'upload' : window.designEngine,
         proofLogo: window.proofLogo || window.originalDesignLogo || null,
         originalDesignLogo: window.originalDesignLogo || null,
+        backgroundColor: headBackground,
         customer,
         pickup,
         total
@@ -1590,12 +1594,13 @@
         state: infoInputs[5]?.value || '',
         zip: infoInputs[6]?.value || '',
         band: infoInputs[7]?.value || '',
-        notes: document.getElementById('orderNotes')?.value || ''
+        notes: notesWithBackground()
       };
       const heads = window.orderHeads || [];
       const current = {
         size: document.querySelector('.size-btn.selected')?.textContent || '20"',
         port: document.querySelector('.options-section .chip.selected')?.textContent || 'None',
+        backgroundColor: headBackground,
         design: window.uploadedFile?.path || window.grokImageUrl || null
       };
       const payload = {
@@ -1608,6 +1613,7 @@
         engine: window.uploadedFile ? 'upload' : window.designEngine,
         proofLogo: window.proofLogo || window.originalDesignLogo || null,
         originalDesignLogo: window.originalDesignLogo || null,
+        backgroundColor: headBackground,
         customer,
         shipping: 'pickup',
         total: '115',
@@ -1632,9 +1638,11 @@
       const head = {
         size: document.querySelector('.size-btn.selected')?.textContent || '20"',
         port: document.querySelector('.options-section .chip.selected')?.textContent || 'None',
+        backgroundColor: headBackground,
         design: window.uploadedFile?.path || window.grokImageUrl || null
       };
       window.orderHeads.push(head);
+      setBg('#111111');
       alert('Head added. Design the next one.');
       go('size');
     }
@@ -1668,18 +1676,29 @@
     function fillReviewPreview() {
       const mini = document.querySelector('.mini-preview');
       if (!mini) return;
+      mini.style.backgroundColor = headBackground;
       const src = window.grokImageUrl || window.uploadedFile?.path;
       if (src) {
         mini.innerHTML = `<img src="${src}" alt="Design" />`;
       } else {
         mini.innerHTML = '';
-        mini.style.background = '#333';
+        mini.style.backgroundColor = headBackground;
       }
     }
 
+    let headBackground = '#111111';
     function setBg(color) {
-      const art = document.getElementById('finalArt');
-      if (art) art.style.background = color;
+      if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+      headBackground = color.toLowerCase();
+      document.getElementById('clipMask').style.backgroundColor = headBackground;
+      document.getElementById('headBgPicker').value = headBackground;
+      document.getElementById('headBgHex').textContent = headBackground.toUpperCase();
+      document.querySelectorAll('.bg-swatch').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === headBackground)));
+    }
+    function notesWithBackground() {
+      const notes = document.getElementById('orderNotes')?.value || '';
+      const colors = [...(window.orderHeads || []).map(h => h.backgroundColor || '#111111'), headBackground];
+      return [notes, ...colors.map((c,i) => `Head ${i+1} background color: ${c.toUpperCase()}`)].filter(Boolean).join('\n');
     }
 
     (function() {
