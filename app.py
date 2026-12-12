@@ -256,14 +256,92 @@ def design():
         return jsonify({'error': 'Grok could not generate or save the artwork. Please try again.'}), 502
 
 
+# Independent admin authentication; never use the public test bypass.
+@app.before_request
+def protect_admin():
+    if request.path == '/admin' or request.path.startswith('/admin/'):
+        password = os.getenv('ADMIN_PASSWORD', '')
+        if not password:
+            return 'Set ADMIN_PASSWORD in Railway variables first.', 503
+        auth = request.authorization
+        if not (auth and auth.type == 'basic' and auth.username == 'maxheads' and hmac.compare_digest((auth.password or '').encode(), password.encode())):
+            return 'Authentication required.', 401, {'WWW-Authenticate': 'Basic realm="MaxHeads Gallery"'}
+
+@app.after_request
+def admin_headers(response):
+    if request.path == '/admin' or request.path.startswith('/admin/'):
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+def gallery_file(filename):
+    from flask import abort
+    p = UPLOADS / filename
+    if Path(filename).name != filename or not p.is_file() or p.is_symlink() or p.suffix.lower() not in {'.png','.jpg','.jpeg','.webp','.pdf','.eps','.ai','.psd'}:
+        abort(404)
+    return p
+
+def favorite_path(filename):
+    folder = UPLOADS.parent / 'gallery_favorites'
+    folder.mkdir(exist_ok=True)
+    return folder / filename
+
+@app.route('/admin/download/<filename>')
+def admin_download(filename):
+    p = gallery_file(filename)
+    return send_from_directory(UPLOADS, p.name, as_attachment=True, mimetype='application/octet-stream')
+
+@app.route('/admin/thumb/<filename>')
+def admin_thumb(filename):
+    from flask import send_file, abort
+    from PIL import Image
+    p = gallery_file(filename)
+    try:
+        with Image.open(p) as im:
+            im.thumbnail((420,420))
+            buf = io.BytesIO()
+            im.convert('RGBA').save(buf, format='PNG')
+        buf.seek(0)
+        return send_file(buf, mimetype='image/png')
+    except Exception:
+        abort(404)
+
+@app.route('/admin/favorite/<filename>', methods=['POST'])
+def admin_favorite(filename):
+    from flask import abort, redirect, url_for
+    p = gallery_file(filename)
+    expected = hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()
+    if not hmac.compare_digest(request.form.get('token',''), expected):
+        abort(403)
+    marker = favorite_path(p.name)
+    if marker.exists():
+        marker.unlink(missing_ok=True)
+    else:
+        marker.touch()
+    return redirect(url_for('admin'))
+
 @app.route('/admin')
 def admin():
-    files = sorted(UPLOADS.glob('*.png'), key=lambda p: p.stat().st_mtime, reverse=True)[:20]
-    html = '<html><body style="background:#111;color:#fff;font-family:sans-serif;padding:20px;"><h2>Recent Designs</h2>'
-    for f in files:
-        html += f'<div style="margin:10px 0;"><img src="/uploads/{f.name}" style="max-width:200px;border-radius:8px;" /><br><a href="/uploads/{f.name}" style="color:#e10600;">{f.name}</a></div>'
-    html += '</body></html>'
-    return html
+    from flask import render_template_string
+    from PIL import Image
+    files = sorted((p for p in UPLOADS.iterdir() if p.is_file() and not p.is_symlink() and p.suffix.lower() in {'.png','.jpg','.jpeg','.webp','.pdf','.eps','.ai','.psd'}), key=lambda p:p.stat().st_mtime, reverse=True)
+    only_favorites = request.args.get('favorites') == '1'
+    page = max(1, request.args.get('page', 1, type=int))
+    if only_favorites:
+        files = [p for p in files if favorite_path(p.name).exists()]
+    cards = []
+    for p in files[(page-1)*48:page*48]:
+        dims = 'Original file'; preview = False
+        try:
+            with Image.open(p) as im:
+                dims = f'{im.width} × {im.height} px'; preview = True
+        except Exception:
+            pass
+        cards.append(dict(name=p.name, dims=dims, preview=preview, date=datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M'), favorite=favorite_path(p.name).exists(), token=hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()))
+    return render_template_string('''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Artwork Gallery</title><style>
+    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
 
 @app.route('/api/upload', methods=['POST'])
 def upload():
