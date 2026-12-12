@@ -130,7 +130,12 @@ def save_design(result):
         fname = f"{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.png"
         temp = UPLOADS / (fname + '.tmp')
         try:
-            image.convert('RGBA').save(temp, format='PNG')
+            artwork = image.convert('RGBA')
+            # Preserve aspect ratio; never downsample an existing larger image.
+            factor = max(1.0, 3900 / min(artwork.size))
+            if factor > 1:
+                artwork = artwork.resize(tuple(round(n * factor) for n in artwork.size), Image.Resampling.LANCZOS)
+            artwork.save(temp, format='PNG', dpi=(150, 150))
             temp.replace(UPLOADS / fname)
         finally:
             temp.unlink(missing_ok=True)
