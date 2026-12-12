@@ -559,9 +559,36 @@ MaxHeads"""
         return False
     
 
+def validated_price(data):
+    heads = data.get('heads')
+    if not isinstance(heads, list) or not 1 <= len(heads) <= 50:
+        raise ValueError('Select between 1 and 50 drumheads.')
+    pickup = data.get('pickup')
+    if not isinstance(pickup, bool):
+        raise ValueError('Choose a delivery method.')
+    if data.get('paymentMethod') == 'cash' and not pickup:
+        raise ValueError('Cash is available for pickup only.')
+    total = 0
+    for head in heads:
+        if not isinstance(head, dict) or head.get('size') not in ['16"','18"','20"','22"','24"']:
+            raise ValueError('Invalid drumhead size.')
+        if head.get('port') not in ['None','4"','5"','6"'] or head.get('grommet') not in ['None','Black','White','Chrome']:
+            raise ValueError('Invalid drumhead options.')
+        total += 120 + (20 if head['grommet'] != 'None' else 0)
+    return total + (0 if pickup else 25)
+
+
 @app.route('/api/orders', methods=['POST'])
 def create_order():
-    data = request.json or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid order'}), 400
+    try:
+        total = validated_price(data)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    if data.get('paymentMethod') != 'cash':
+        return jsonify({'error': 'PayPal is temporarily unavailable during checkout testing.'}), 503
     order = {
         'id': f'MH-{datetime.now().strftime("%Y%m%d")}-{uuid.uuid4().hex[:6].upper()}',
         'createdAt': datetime.now().isoformat(),
@@ -579,7 +606,7 @@ def create_order():
         'paymentMethod': 'cash' if data.get('paymentMethod') == 'cash' else 'PayPal',
         'shipping': 'Store Pickup' if data.get('pickup') or data.get('shipping') == 'pickup' else 'Ground Shipping',
         'pickup': bool(data.get('pickup') or data.get('shipping') == 'pickup'),
-        'total': data.get('total'),
+        'total': total,
         'status': 'pending_cash' if data.get('paymentMethod') == 'cash' else 'pending_payment',
         'emailStatus': 'not_attempted'
     }
@@ -606,69 +633,9 @@ def create_order():
     return jsonify({'orderId': order['id'], 'order': order})
 
 @app.route('/api/paypal/create-order', methods=['POST'])
-def paypal_create():
-    data = request.json or {}
-    amount = data.get('amount', '115.00')
-    order_id = data.get('orderId', 'unknown')
-
-    client_id = os.getenv('PAYPAL_CLIENT_ID')
-    secret = os.getenv('PAYPAL_SECRET')
-    mode = os.getenv('PAYPAL_MODE', 'sandbox')
-    base = 'https://api-m.paypal.com' if mode == 'live' else 'https://api-m.sandbox.paypal.com'
-
-    try:
-        # Get access token
-        auth = requests.auth.HTTPBasicAuth(client_id, secret)
-        token_res = requests.post(f'{base}/v1/oauth2/token', auth=auth, data={'grant_type': 'client_credentials'})
-        token_res.raise_for_status()
-        token = token_res.json()['access_token']
-
-        # Create order
-        order_res = requests.post(
-            f'{base}/v2/checkout/orders',
-            headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
-            json={
-                'intent': 'CAPTURE',
-                'purchase_units': [{
-                    'amount': {'currency_code': 'USD', 'value': str(amount)},
-                    'description': f'MaxHeads Custom Kick Head - {order_id}',
-                    'custom_id': order_id
-                }]
-            }
-        )
-        order_res.raise_for_status()
-        return jsonify({'paypalOrderId': order_res.json()['id']})
-    except Exception as e:
-        print(f'PayPal error: {e}')
-        return jsonify({'error': str(e)}), 500
-
 @app.route('/api/paypal/capture', methods=['POST'])
-def paypal_capture():
-    data = request.json or {}
-    paypal_order_id = data.get('paypalOrderId')
-    if not paypal_order_id:
-        return jsonify({'error': 'Missing paypalOrderId'}), 400
-
-    client_id = os.getenv('PAYPAL_CLIENT_ID')
-    secret = os.getenv('PAYPAL_SECRET')
-    mode = os.getenv('PAYPAL_MODE', 'sandbox')
-    base = 'https://api-m.paypal.com' if mode == 'live' else 'https://api-m.sandbox.paypal.com'
-
-    try:
-        auth = requests.auth.HTTPBasicAuth(client_id, secret)
-        token_res = requests.post(f'{base}/v1/oauth2/token', auth=auth, data={'grant_type': 'client_credentials'})
-        token_res.raise_for_status()
-        token = token_res.json()['access_token']
-
-        capture_res = requests.post(
-            f'{base}/v2/checkout/orders/{paypal_order_id}/capture',
-            headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
-        )
-        capture_res.raise_for_status()
-        return jsonify({'status': capture_res.json().get('status'), 'details': capture_res.json()})
-    except Exception as e:
-        print(f'PayPal capture error: {e}')
-        return jsonify({'error': str(e)}), 500
+def paypal_testing_hold():
+    return jsonify({'error': 'PayPal is temporarily unavailable during checkout testing.'}), 503
 
 if __name__ == '__main__':
     print('MaxHeads Order App starting...')
