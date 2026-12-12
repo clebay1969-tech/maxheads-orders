@@ -63,8 +63,22 @@ def local_artwork_link(path):
     return base.rstrip('/') + '/' + path.lstrip('/')
 
 
-# In-memory orders
-orders = []
+# Private durable order records, outside the public uploads directory.
+ORDER_DIR = UPLOADS.parent / 'orders'
+ORDER_DIR.mkdir(mode=0o700, exist_ok=True)
+
+def save_order(order):
+    target = ORDER_DIR / (order['id'] + '.json')
+    temp = ORDER_DIR / (uuid.uuid4().hex + '.tmp')
+    try:
+        with temp.open('x', encoding='utf-8') as f:
+            json.dump(order, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
 
 @app.route('/')
 def index():
@@ -341,7 +355,32 @@ def admin():
             pass
         cards.append(dict(name=p.name, dims=dims, preview=preview, date=datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M'), favorite=favorite_path(p.name).exists(), token=hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()))
     return render_template_string('''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Artwork Gallery</title><style>
-    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
+    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin_orders')}}">Orders</a><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
+
+@app.route('/admin/orders')
+def admin_orders():
+    from flask import render_template_string
+    from urllib.parse import urlsplit
+    records = []
+    for p in sorted(ORDER_DIR.glob('MH-*.json'), reverse=True):
+        try:
+            order = json.loads(p.read_text(encoding='utf-8'))
+            links = []
+            candidates = [('Artwork', order.get('artworkPath')), ('Proof logo', order.get('proofLogo')), ('Original logo', order.get('originalDesignLogo'))]
+            for i, head in enumerate(order.get('heads') or []):
+                if isinstance(head, dict):
+                    candidates.append((f'Head {i+1} artwork', head.get('design')))
+            for label, value in candidates:
+                if isinstance(value, str):
+                    path = urlsplit(value).path
+                    name = Path(path).name
+                    if path == '/uploads/' + name and name and (UPLOADS / name).is_file():
+                        links.append((label, name))
+            records.append((order, links))
+        except Exception:
+            app.logger.exception('Could not read order record %s', p.name)
+    records.sort(key=lambda r: r[0].get('createdAt', ''), reverse=True)
+    return render_template_string('''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Orders</title><style>body{background:#111;color:#eee;font:15px system-ui;padding:24px}a{color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:16px}article{background:#222;border:1px solid #444;border-radius:10px;padding:16px;margin:16px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#ddd}summary{cursor:pointer}small{color:#aaa}</style></head><body><header><h1>MAXHEADS / ORDERS</h1><a href="{{url_for('admin')}}">Artwork gallery</a><p>{{records|length}} saved orders · Payment not yet verified by this dashboard</p></header>{% for o,links in records %}<article><h2>{{o.id}} · ${{o.total}}</h2><p>{{o.customer.name}} · {{o.customer.band}} · {{o.size}}</p><p>{{o.createdAt}} · {{o.status}} · {{o.paymentMethod}}</p><p>Email submission: {{o.emailStatus|default('unknown')}}</p>{% for label,name in links %}<p><a href="{{url_for('admin_download',filename=name)}}">Download {{label}}</a></p>{% endfor %}<details><summary>Full order details</summary><pre>{{o|tojson(indent=2)}}</pre></details></article>{% else %}<p>No new orders saved yet.</p>{% endfor %}</body></html>''', records=records)
 
 @app.route('/api/upload', methods=['POST'])
 def upload():
@@ -468,7 +507,7 @@ PROOF LOGO
                 'text': body
             },
             timeout=15
-        )
+        ).raise_for_status()
         print(f'Email sent to {to_email}')
 
         # Customer confirmation
@@ -496,7 +535,7 @@ Rock on,
 MaxHeads"""
                 },
                 timeout=15
-            )
+            ).raise_for_status()
             print(f'Confirmation sent to {cust_email}')
 
         return True
@@ -520,12 +559,20 @@ def create_order():
         'proofLogo': data.get('proofLogo'),
         'originalDesignLogo': data.get('originalDesignLogo'),
         'customer': data.get('customer', {}),
-        'shipping': 'Store Pickup' if data.get('pickup') else 'Ground Shipping',
-        'pickup': bool(data.get('pickup')),
+        'heads': data.get('heads') or [],
+        'backgroundColor': data.get('backgroundColor'),
+        'paymentMethod': 'cash' if data.get('paymentMethod') == 'cash' else 'PayPal',
+        'shipping': 'Store Pickup' if data.get('pickup') or data.get('shipping') == 'pickup' else 'Ground Shipping',
+        'pickup': bool(data.get('pickup') or data.get('shipping') == 'pickup'),
         'total': data.get('total'),
-        'status': 'pending_payment'
+        'status': 'pending_cash' if data.get('paymentMethod') == 'cash' else 'pending_payment',
+        'emailStatus': 'not_attempted'
     }
-    orders.append(order)
+    try:
+        save_order(order)
+    except OSError:
+        app.logger.exception('Order storage failed')
+        return jsonify({'error': 'Order could not be saved. Please try again.'}), 503
     print(f'=== NEW ORDER ===')
     print(f'ID: {order["id"]}')
     print(f'Customer: {order["customer"].get("name")} <{order["customer"].get("email")}>')
@@ -533,9 +580,14 @@ def create_order():
     print(f'Shipping: {order["shipping"]}')
     print(f'=================')
     try:
-        send_order_email(order)
-    except Exception as e:
-        print(f'Email error (order still created): {e}')
+        order['emailStatus'] = 'submitted' if send_order_email(order) else 'failed'
+    except Exception:
+        order['emailStatus'] = 'failed'
+        app.logger.exception('Order email failed')
+    try:
+        save_order(order)
+    except OSError:
+        app.logger.exception('Could not update email status; original order remains saved')
     return jsonify({'orderId': order['id'], 'order': order})
 
 @app.route('/api/paypal/create-order', methods=['POST'])
