@@ -193,26 +193,38 @@ def design_openai(data):
 
 
 
-# Request limits are process-local, reset on restart, and are not a spending guarantee.
-generation_counts = {}
+# Durable generation reservations shared by all workers on this volume.
+import sqlite3
+import hashlib
+from zoneinfo import ZoneInfo
 MAX_GENERATIONS_PER_SESSION = 20
 GLOBAL_DAILY_LIMIT = int(os.getenv('GLOBAL_DAILY_LIMIT', '100'))
-daily_count = {'date': '', 'count': 0}
-limit_lock = Lock()
+LIMIT_DB = UPLOADS.parent / 'generation_limits.sqlite3'
 
 
 def reserve_generation(session_id):
-    with limit_lock:
-        today = datetime.now().strftime('%Y-%m-%d')
-        if daily_count['date'] != today:
-            daily_count.update(date=today, count=0)
-        if generation_counts.get(session_id, 0) >= MAX_GENERATIONS_PER_SESSION:
-            return 'Generation limit reached. Contact MaxHeads.'
-        if daily_count['count'] >= GLOBAL_DAILY_LIMIT:
-            return 'Daily generation limit reached.'
-        generation_counts[session_id] = generation_counts.get(session_id, 0) + 1
-        daily_count['count'] += 1
+    today = datetime.now(ZoneInfo('America/Chicago')).date().isoformat()
+    key = hashlib.sha256(session_id.encode()).hexdigest()
+    try:
+        with sqlite3.connect(LIMIT_DB, timeout=15) as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, count INTEGER NOT NULL)')
+            daily = 'day:' + today
+            session = 'session:' + key
+            def count(k):
+                row = db.execute('SELECT count FROM counters WHERE key=?', (k,)).fetchone()
+                return row[0] if row else 0
+            if count(session) >= MAX_GENERATIONS_PER_SESSION:
+                return 'Generation limit reached. Contact MaxHeads.'
+            if count(daily) >= GLOBAL_DAILY_LIMIT:
+                return 'Daily generation limit reached.'
+            for k in (session, daily):
+                db.execute('INSERT INTO counters VALUES (?,1) ON CONFLICT(key) DO UPDATE SET count=count+1', (k,))
+            db.execute("DELETE FROM counters WHERE key LIKE 'day:%' AND key < ?", (daily,))
         return None
+    except sqlite3.Error:
+        app.logger.exception('Generation limit storage unavailable')
+        return 'Design service temporarily unavailable. Please try again later.'
 
 @app.route('/api/design', methods=['POST'])
 def design():
@@ -345,6 +357,34 @@ def admin_favorite(filename):
         marker.touch()
     return redirect(url_for('admin'))
 
+@app.route('/admin/backup')
+def admin_backup():
+    import tempfile
+    import zipfile
+    from flask import send_file
+    archive = tempfile.TemporaryFile(mode='w+b')
+    try:
+        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+            for folder in (UPLOADS, ORDER_DIR, UPLOADS.parent / 'gallery_favorites'):
+                if not folder.is_dir():
+                    continue
+                for p in folder.iterdir():
+                    if p.is_file() and not p.is_symlink() and p.suffix not in ('.tmp', '.lock'):
+                        z.write(p, folder.name + '/' + p.name)
+            if LIMIT_DB.exists():
+                with tempfile.TemporaryDirectory() as tmp:
+                    snapshot = Path(tmp) / LIMIT_DB.name
+                    with sqlite3.connect(LIMIT_DB) as source, sqlite3.connect(snapshot) as dest:
+                        source.backup(dest)
+                    z.write(snapshot, LIMIT_DB.name)
+        archive.seek(0)
+        return send_file(archive, mimetype='application/zip', as_attachment=True,
+                         download_name=f'MaxHeads-backup-{datetime.now():%Y%m%d-%H%M%S}.zip', conditional=False)
+    except Exception:
+        archive.close()
+        app.logger.exception('Backup failed')
+        return 'Backup failed. Please retry.', 500
+
 @app.route('/admin')
 def admin():
     from flask import render_template_string
@@ -364,7 +404,7 @@ def admin():
             pass
         cards.append(dict(name=p.name, dims=dims, preview=preview, date=datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M'), favorite=favorite_path(p.name).exists(), token=hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()))
     return render_template_string('''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Artwork Gallery</title><style>
-    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin_orders')}}">Orders</a><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
+    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin_orders')}}">Orders</a><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a><a href="{{url_for('admin_backup')}}">Download Backup</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
 
 @app.route('/admin/orders')
 def admin_orders():
