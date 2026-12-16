@@ -1372,7 +1372,7 @@
     }
   
     async function startCheckout() {
-      alert('PayPal is temporarily unavailable during checkout testing.');
+      return submitCheckout('paypal');
     }
 
     let previewScale = 1;
@@ -1529,7 +1529,7 @@
       port.style.boxShadow = hasRing ? 'inset 0 0 0 1px rgba(0,0,0,.35)' : 'none';
     }
 
-    async function payWithCash() {
+    async function submitCheckout(method) {
       const infoInputs = document.querySelectorAll('#info input');
       const customer = {
         name: infoInputs[0]?.value || '',
@@ -1544,8 +1544,9 @@
       };
       const heads = window.orderHeads || [];
       const current = currentHead();
-      if (!document.getElementById('storePickup').checked) return;
-      const btn = document.getElementById('cashBtn');
+      const pickup = document.getElementById('storePickup').checked;
+      if (method === 'cash' && !pickup) return;
+      const btn = document.getElementById(method === 'cash' ? 'cashBtn' : 'payBtn');
       if (btn.disabled) return;
       btn.disabled = true;
       const payload = {
@@ -1560,11 +1561,20 @@
         originalDesignLogo: window.originalDesignLogo || null,
         backgroundColor: headBackground,
         customer,
-        shipping: 'pickup',
-        pickup: true,
-        total: orderTotal([...heads, current], true),
-        paymentMethod: 'cash'
+        shipping: pickup ? 'pickup' : 'ground',
+        pickup,
+        total: orderTotal([...heads, current], pickup),
+        paymentMethod: method
       };
+      if (method === 'paypal') {
+        const fingerprint = JSON.stringify(payload);
+        let saved = JSON.parse(sessionStorage.getItem('mhCheckout') || 'null');
+        if (!saved || saved.fingerprint !== fingerprint) {
+          saved = {fingerprint, key: Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('')};
+          sessionStorage.setItem('mhCheckout', JSON.stringify(saved));
+        }
+        payload.checkoutKey = saved.key;
+      }
       try {
         const res = await fetch('/api/orders', {
           method: 'POST',
@@ -1572,9 +1582,11 @@
           body: JSON.stringify(payload)
         });
         const result = await res.json();
+        if (res.ok && result.approvalUrl) { location.assign(result.approvalUrl); return; }
         if (res.ok && result.orderId) {
           document.querySelector('#confirm .order-num').textContent = 'ORDER #' + result.orderId;
-          window.orderHeads = [];
+          function payWithCash() { return submitCheckout('cash'); }
+    window.orderHeads = [];
           go('confirm');
         } else alert(result.error || 'Could not submit. Try again.');
       } catch (e) {
@@ -1682,6 +1694,24 @@
       if (!designs.main || designBusy) return;
       await requestDesign('main', 'Remove all text and band names. Keep the artwork exactly the same.', addDesignMessage(document.getElementById('chat'), 'Removing the name...', 'grok'));
     }
+
+    window.addEventListener('load', async () => {
+      const q = new URLSearchParams(location.search);
+      if (q.get('payment') === 'cancel') {
+        history.replaceState(null,'',location.pathname);
+        alert('PayPal cancelled. No payment was captured.');
+      } else if (q.get('payment') === 'return') {
+        try {
+          const r = await fetch('/api/paypal/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:q.get('key'),paypalOrderId:q.get('token')})});
+          const result = await r.json();
+          if (!r.ok || result.status !== 'paid') throw Error(result.error || 'Payment not confirmed');
+          sessionStorage.removeItem('mhCheckout');
+          history.replaceState(null,'',location.pathname);
+          document.querySelector('#confirm .order-num').textContent = 'ORDER #' + result.orderId;
+          go('confirm');
+        } catch(e) { alert(e.message + ' Reload this page to retry confirmation.'); }
+      }
+    });
 </script>
 </body>
 </html>
