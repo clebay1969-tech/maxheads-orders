@@ -1614,14 +1614,15 @@
         if (res.ok && result.approvalUrl) { location.assign(result.approvalUrl); return; }
         if (res.ok && result.orderId) {
           document.querySelector('#confirm .order-num').textContent = 'ORDER #' + result.orderId;
-          function payWithCash() { return submitCheckout('cash'); }
-    window.orderHeads = [];
+          window.orderHeads = [];
           go('confirm');
         } else alert(result.error || 'Could not submit. Try again.');
       } catch (e) {
         alert('Could not submit. Try again.');
       } finally { btn.disabled = false; }
     }
+
+    function payWithCash() { return submitCheckout('cash'); }
 
     window.orderHeads = window.orderHeads || [];
     function addAnotherHead() {
