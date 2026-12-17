@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """
 MaxHeads Order App - Python Backend
@@ -19,7 +18,7 @@ from threading import Lock
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, session, abort
 from flask_cors import CORS
 import requests
 from dotenv import load_dotenv
@@ -30,7 +29,11 @@ from email.mime.multipart import MIMEMultipart
 load_dotenv()
 
 app = Flask(__name__, static_folder='public', static_url_path='')
-CORS(app)
+# Same-origin storefront; no cross-origin API access needed.
+app.config.update(MAX_CONTENT_LENGTH=64*1024*1024, SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE='Lax')
+app.secret_key = os.getenv('SESSION_SECRET') or os.getenv('ADMIN_PASSWORD') or secrets.token_hex(32)
+
 
 # Private test access: fail closed in the dedicated Railway test environment.
 def private_test_mode():
@@ -61,8 +64,12 @@ UPLOADS.mkdir(parents=True, exist_ok=True)
 def local_artwork_link(path):
     if not path:
         return ''
-    if path.startswith(('https://', 'http://')):
-        return path
+    from urllib.parse import urlsplit
+    relative = urlsplit(path).path
+    name = Path(relative).name
+    if relative != '/uploads/' + name or not name:
+        return ''
+    path = '/admin/download/' + name
     domain = os.getenv('RAILWAY_PUBLIC_DOMAIN')
     base = os.getenv('APP_BASE_URL') or ('https://' + domain if domain else request.host_url)
     return base.rstrip('/') + '/' + path.lstrip('/')
@@ -94,6 +101,7 @@ def _save_order(order):
 
 @app.route('/')
 def index():
+    owner_id()
     return send_from_directory('public', 'index.html')
 
 @app.route('/api/health')
@@ -106,22 +114,38 @@ def health():
     })
 
 
+def owner_id():
+    if 'art_owner' not in session:
+        session['art_owner'] = secrets.token_hex(32)
+    return session['art_owner']
+
+
+def mark_owned(name):
+    with sqlite3.connect(UPLOADS.parent / 'artwork_owners.sqlite3', timeout=15) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS owners (name TEXT PRIMARY KEY, owner TEXT NOT NULL)')
+        db.execute('INSERT OR REPLACE INTO owners VALUES (?,?)', (name, owner_id()))
+
+
+def owns(name):
+    if not session.get('art_owner'):
+        return False
+    with sqlite3.connect(UPLOADS.parent / 'artwork_owners.sqlite3', timeout=15) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS owners (name TEXT PRIMARY KEY, owner TEXT NOT NULL)')
+        row = db.execute('SELECT owner FROM owners WHERE name=?', (name,)).fetchone()
+    return bool(row and hmac.compare_digest(row[0], session['art_owner']))
+
+
 def artwork_url(path):
-    if private_test_mode():
-        # Send local artwork inline instead of exposing password-protected uploads.
-        from urllib.parse import urlsplit
-        relative = urlsplit(path).path
-        filename = Path(relative).name
-        if relative != '/uploads/' + filename or not filename:
-            raise ValueError('Expected local test artwork')
-        local = UPLOADS / filename
-        mime = mimetypes.guess_type(filename)[0]
-        if mime not in ('image/png', 'image/jpeg', 'image/webp'):
-            raise ValueError('Expected PNG, JPEG or WebP artwork')
-        return 'data:' + mime + ';base64,' + base64.b64encode(local.read_bytes()).decode('ascii')
-    if path.startswith(('https://', 'http://')):
-        return path
-    return local_artwork_link(path)
+    from urllib.parse import urlsplit
+    relative = urlsplit(path).path
+    filename = Path(relative).name
+    if relative != '/uploads/' + filename or not owns(filename):
+        raise ValueError('Expected your own uploaded artwork')
+    local = gallery_file(filename)
+    mime = mimetypes.guess_type(filename)[0]
+    if mime not in ('image/png', 'image/jpeg', 'image/webp'):
+        raise ValueError('Expected PNG, JPEG or WebP artwork')
+    return 'data:' + mime + ';base64,' + base64.b64encode(local.read_bytes()).decode('ascii')
 
 
 def save_design(result):
@@ -139,7 +163,7 @@ def save_design(result):
         image.verify()
     with Image.open(io.BytesIO(raw)) as image:
         image.load()
-        fname = f"{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.png"
+        fname = f"{datetime.now():%Y%m%d%H%M%S}-{uuid.uuid4().hex}.png"
         temp = UPLOADS / (fname + '.tmp')
         try:
             artwork = image.convert('RGBA')
@@ -151,6 +175,7 @@ def save_design(result):
             temp.replace(UPLOADS / fname)
         finally:
             temp.unlink(missing_ok=True)
+    mark_owned(fname)
     return f'/uploads/{fname}'
 
 
@@ -186,7 +211,7 @@ def design_openai(data):
             timeout=180
         )
         if not res.ok:
-            return jsonify({'error': f'OpenAI error: {res.status_code}', 'detail': res.text[:300]}), 500
+            return jsonify({'error': f'OpenAI error: {res.status_code}', 'detail': 'Image service request failed'}), 500
         result = res.json()
         # Extract image from response
         image_url = None
@@ -240,12 +265,12 @@ def design():
     prompt = data.get('prompt', '')
     logo_path = data.get('logoPath')
     previous = data.get('previousDesign', '')
-    if not prompt:
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 10000:
         return jsonify({'error': 'Prompt required'}), 400
     engine = data.get('engine', 'grok')
     if engine not in ('grok', 'openai'):
         return jsonify({'error': 'Unknown design engine'}), 400
-    session_id = request.headers.get('X-Session-Id', request.remote_addr or 'default')
+    session_id = owner_id()
     error = reserve_generation(session_id)
     if error:
         return jsonify({'error': error}), 429
@@ -440,12 +465,13 @@ def admin_backup():
                 for p in folder.iterdir():
                     if p.is_file() and not p.is_symlink() and p.suffix not in ('.tmp', '.lock'):
                         z.write(p, folder.name + '/' + p.name)
-            if LIMIT_DB.exists():
-                with tempfile.TemporaryDirectory() as tmp:
-                    snapshot = Path(tmp) / LIMIT_DB.name
-                    with sqlite3.connect(LIMIT_DB) as source, sqlite3.connect(snapshot) as dest:
-                        source.backup(dest)
-                    z.write(snapshot, LIMIT_DB.name)
+            for database in (LIMIT_DB, UPLOADS.parent / 'artwork_owners.sqlite3'):
+                if database.exists():
+                    with tempfile.TemporaryDirectory() as tmp:
+                        snapshot = Path(tmp) / database.name
+                        with sqlite3.connect(database) as source, sqlite3.connect(snapshot) as dest:
+                            source.backup(dest)
+                        z.write(snapshot, database.name)
         archive.seek(0)
         return send_file(archive, mimetype='application/zip', as_attachment=True,
                          download_name=f'MaxHeads-backup-{datetime.now():%Y%m%d-%H%M%S}.zip', conditional=False)
@@ -528,13 +554,40 @@ def upload():
     if ext not in allowed:
         return jsonify({'error': 'Invalid file type'}), 400
 
-    filename = f'{datetime.now().strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex[:8]}{ext}'
-    f.save(UPLOADS / filename)
+    filename = f'{datetime.now().strftime("%Y%m%d%H%M%S")}-{uuid.uuid4().hex}{ext}'
+    raw = f.stream.read(40*1024*1024 + 1)
+    if not raw or len(raw) > 40*1024*1024:
+        return jsonify(error='Artwork must be between 1 byte and 40 MB.'), 400
+    try:
+        if ext in {'.jpg','.jpeg','.png','.webp'}:
+            from PIL import Image
+            with Image.open(io.BytesIO(raw)) as im:
+                expected = {'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG','.webp':'WEBP'}[ext]
+                if im.format != expected or im.width * im.height > 50000000:
+                    raise ValueError('Invalid image')
+                im.verify()
+        elif not ((ext == '.pdf' and raw.startswith(b'%PDF-')) or
+                  (ext in {'.ai','.eps'} and raw.startswith((b'%PDF-', b'%!PS', b'\xc5\xd0\xd3\xc6'))) or
+                  (ext == '.psd' and raw.startswith(b'8BPS'))):
+            raise ValueError('Invalid document')
+    except Exception:
+        return jsonify(error='Artwork content does not match its file type.'), 400
+    (UPLOADS / filename).write_bytes(raw)
+    mark_owned(filename)
     return jsonify({'filename': filename, 'originalName': f.filename, 'path': f'/uploads/{filename}'})
 
 @app.route('/uploads/<path:filename>')
 def serve_upload(filename):
-    return send_from_directory(UPLOADS, filename)
+    p = gallery_file(filename)
+    auth = request.authorization
+    password = os.getenv('ADMIN_PASSWORD', '')
+    admin_ok = bool(password and auth and auth.type == 'basic' and auth.username == 'maxheads' and hmac.compare_digest((auth.password or '').encode(), password.encode()))
+    if not admin_ok and not owns(filename):
+        abort(404)
+    response = send_from_directory(UPLOADS, filename, as_attachment=p.suffix.lower() not in {'.png','.jpg','.jpeg','.webp'})
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 def generate_order_pdf(order):
     """Generate a simple high-res PDF proof of the order."""
@@ -631,7 +684,7 @@ PROOF LOGO
     resend_key = os.getenv('RESEND_API_KEY')
     if not resend_key:
         print('=== ORDER EMAIL (no Resend key) ===')
-        print(body)
+        app.logger.warning('Order email not configured')
         return False
 
     try:
@@ -676,11 +729,11 @@ MaxHeads"""
                 },
                 timeout=15
             ).raise_for_status()
-            print(f'Confirmation sent to {cust_email}')
+            app.logger.info('Customer confirmation submitted')
 
         return True
     except Exception as e:
-        print(f'Resend email failed: {e}')
+        app.logger.warning('Order email submission failed')
         return False
     
 
@@ -737,6 +790,10 @@ def create_order():
         return jsonify({'error': 'Invalid order'}), 400
     try:
         total = validated_price(data)
+        if not isinstance(data.get('customer'), dict):
+            raise ValueError('Invalid customer details.')
+        if any(not owns(name) for name in artwork_references(data)):
+            raise ValueError('Artwork belongs to another session. Please upload it again.')
         store_layout_proofs(data['heads'])
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
@@ -772,7 +829,7 @@ def create_order():
         return jsonify({'error': 'Order could not be saved. Please try again.'}), 503
     print(f'=== NEW ORDER ===')
     print(f'ID: {order["id"]}')
-    print(f'Customer: {order["customer"].get("name")} <{order["customer"].get("email")}>')
+    app.logger.info('Order saved')
     print(f'Size: {order["size"]} | Total: ${order["total"]}')
     print(f'Shipping: {order["shipping"]}')
     print(f'=================')
@@ -865,4 +922,4 @@ def paypal_capture():
 if __name__ == '__main__':
     print('MaxHeads Order App starting...')
     print(f'PayPal mode: {os.getenv("PAYPAL_MODE", "sandbox")}')
-    app.run(host='0.0.0.0', port=int(os.getenv('PORT', 3000)), debug=True)
+    app.run(host='0.0.0.0', port=int(os.getenv('PORT', 3000)), debug=False)
