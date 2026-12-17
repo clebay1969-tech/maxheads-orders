@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """
 MaxHeads Order App - Python Backend
@@ -72,6 +73,13 @@ ORDER_DIR = UPLOADS.parent / 'orders'
 ORDER_DIR.mkdir(mode=0o700, exist_ok=True)
 
 def save_order(order):
+    with artwork_lock():
+        for name in artwork_references(order):
+            if not (UPLOADS / name).is_file():
+                raise OSError("Referenced artwork is missing")
+        _save_order(order)
+
+def _save_order(order):
     target = ORDER_DIR / (order['id'] + '.json')
     temp = ORDER_DIR / (uuid.uuid4().hex + '.tmp')
     try:
@@ -357,6 +365,67 @@ def admin_favorite(filename):
         marker.touch()
     return redirect(url_for('admin'))
 
+@contextmanager
+def artwork_lock():
+    with (ORDER_DIR / 'artwork.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def artwork_references(value):
+    from urllib.parse import urlsplit, unquote
+    names = set()
+    if isinstance(value, dict):
+        for item in value.values():
+            names.update(artwork_references(item))
+    elif isinstance(value, list):
+        for item in value:
+            names.update(artwork_references(item))
+    elif isinstance(value, str):
+        try:
+            path = unquote(urlsplit(value).path)
+            name = Path(path).name
+            if name and path == '/uploads/' + name:
+                names.add(name)
+        except ValueError:
+            pass
+    return names
+
+
+def protected_artwork():
+    names = set()
+    for p in ORDER_DIR.glob('*.json'):
+        names.update(artwork_references(json.loads(p.read_text(encoding='utf-8'))))
+    return names
+
+
+def delete_token():
+    return hmac.new(os.environ['ADMIN_PASSWORD'].encode(), b'gallery-delete-v1', 'sha256').hexdigest()
+
+
+@app.route('/admin/delete', methods=['POST'])
+def admin_delete():
+    from flask import abort, redirect, url_for
+    if not hmac.compare_digest(request.form.get('token', ''), delete_token()):
+        abort(403)
+    names = list(dict.fromkeys(request.form.getlist('names')))
+    if not names or len(names) > 48:
+        abort(400)
+    with artwork_lock():
+        try:
+            protected = protected_artwork()
+        except Exception:
+            app.logger.exception('Cannot verify order artwork references')
+            return 'Deletion blocked: order records could not be checked.', 503
+        if any(name in protected for name in names):
+            return 'Deletion blocked: selected artwork belongs to a saved order.', 409
+        paths = [gallery_file(name) for name in names]
+        for p in paths:
+            p.unlink()
+            favorite_path(p.name).unlink(missing_ok=True)
+    return redirect(url_for('admin'))
+
+
 @app.route('/admin/backup')
 def admin_backup():
     import tempfile
@@ -394,6 +463,10 @@ def admin():
     page = max(1, request.args.get('page', 1, type=int))
     if only_favorites:
         files = [p for p in files if favorite_path(p.name).exists()]
+    try:
+        protected = protected_artwork()
+    except Exception:
+        protected = {p.name for p in files}
     cards = []
     for p in files[(page-1)*48:page*48]:
         dims = 'Original file'; preview = False
@@ -402,9 +475,9 @@ def admin():
                 dims = f'{im.width} × {im.height} px'; preview = True
         except Exception:
             pass
-        cards.append(dict(name=p.name, dims=dims, preview=preview, date=datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M'), favorite=favorite_path(p.name).exists(), token=hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()))
+        cards.append(dict(protected=p.name in protected,name=p.name, dims=dims, preview=preview, date=datetime.fromtimestamp(p.stat().st_mtime).strftime('%Y-%m-%d %H:%M'), favorite=favorite_path(p.name).exists(), token=hmac.new(os.environ['ADMIN_PASSWORD'].encode(), p.name.encode(), 'sha256').hexdigest()))
     return render_template_string('''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Artwork Gallery</title><style>
-    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin_orders')}}">Orders</a><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a><a href="{{url_for('admin_backup')}}">Download Backup</a></nav></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form></article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites)
+    *{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}h1{margin:0;color:#fff}header{border-bottom:3px solid #e10600;padding-bottom:18px;margin-bottom:24px}a{color:#fff}nav{display:flex;gap:16px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px}article{background:#202020;border:1px solid #333;border-radius:10px;overflow:hidden;padding:12px}img,.placeholder{width:100%;aspect-ratio:1;object-fit:contain;background:#333;border-radius:6px}.placeholder{display:grid;place-items:center}small{display:block;color:#aaa;overflow-wrap:anywhere;margin:8px 0}button,.download{display:inline-block;background:#e10600;color:white;border:0;border-radius:5px;padding:9px;text-decoration:none;cursor:pointer}form{display:inline}button{background:#444}.fav{color:#ffd45a}footer{margin:24px 0}</style></head><body><header><h1>MAXHEADS / ARTWORK GALLERY</h1><p>Private studio archive · {{total}} files</p><nav><a href="{{url_for('admin_orders')}}">Orders</a><a href="{{url_for('admin')}}">All artwork</a><a href="{{url_for('admin',favorites=1)}}">★ Favorites</a><a href="{{url_for('admin_backup')}}">Download Backup</a></nav><form id="bulk-delete" method="post" action="{{url_for('admin_delete')}}" onsubmit="return confirm('Permanently delete selected artwork?')"><input type="hidden" name="token" value="{{delete_token}}"><button type="submit" style="background:#a11">Delete selected</button></form></header><div class="grid">{% for c in cards %}<article>{% if c.preview %}<a href="{{url_for('admin_download',filename=c.name)}}"><img loading="lazy" src="{{url_for('admin_thumb',filename=c.name)}}" alt="Artwork preview"></a>{% else %}<div class="placeholder">Original artwork file</div>{% endif %}<small>{{c.name}}</small><p>{{c.dims}}<br>{{c.date}}</p><a class="download" href="{{url_for('admin_download',filename=c.name)}}">Download original</a> <form method="post" action="{{url_for('admin_favorite',filename=c.name)}}"><input type="hidden" name="token" value="{{c.token}}"><button class="{{'fav' if c.favorite else ''}}">{{'★' if c.favorite else '☆'}} Favorite</button></form>{% if c.protected %}<small>🔒 Saved order — protected</small>{% else %}<p><label><input type="checkbox" name="names" value="{{c.name}}" form="bulk-delete"> Select for deletion</label></p><form method="post" action="{{url_for('admin_delete')}}" onsubmit="return confirm('Permanently delete this artwork?')"><input type="hidden" name="token" value="{{delete_token}}"><input type="hidden" name="names" value="{{c.name}}"><button style="background:#a11">Delete</button></form>{% endif %}</article>{% else %}<p>No artwork on this page.</p>{% endfor %}</div><footer>{% if page>1 %}<a href="{{url_for('admin',page=page-1,favorites=1 if only_favorites else 0)}}">Previous</a> · {% endif %}Page {{page}}{% if page*48<total %} · <a href="{{url_for('admin',page=page+1,favorites=1 if only_favorites else 0)}}">Next</a>{% endif %}</footer></body></html>''', cards=cards,total=len(files),page=page,only_favorites=only_favorites,delete_token=delete_token())
 
 @app.route('/admin/orders')
 def admin_orders():
