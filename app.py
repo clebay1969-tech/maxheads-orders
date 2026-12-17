@@ -492,6 +492,7 @@ def admin_orders():
             for i, head in enumerate(order.get('heads') or []):
                 if isinstance(head, dict):
                     candidates.append((f'Head {i+1} artwork', head.get('design')))
+                    candidates.append((f'Head {i+1} layout proof', head.get('layoutProof')))
             for label, value in candidates:
                 if isinstance(value, str):
                     path = urlsplit(value).path
@@ -512,7 +513,7 @@ def admin_orders():
             return dt.astimezone(ZoneInfo('America/Chicago')).strftime('%b %d, %Y · %I:%M %p %Z')
         except (ValueError, TypeError, KeyError):
             return value or '—'
-    return render_template_string('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Orders</title><style>\n*{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}main{max-width:1200px;margin:auto}a{color:inherit}header{border-bottom:3px solid #e10600;padding-bottom:18px}h1,h2,h3,p{margin:0 0 10px}article{background:#222;border:1px solid #444;border-radius:10px;padding:22px;margin:22px 0;overflow-wrap:anywhere}.top,.head,.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}.total{font-size:28px;font-weight:bold}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin:20px 0}.muted,dt{color:#aaa;font-size:13px}dd{margin:0 0 8px}dl{margin:0}section{border-top:1px solid #444;padding-top:16px;margin-top:16px}.head{align-items:flex-start;margin:14px 0}.head img{width:150px;height:150px;object-fit:contain;background:#333;border-radius:8px}.spec{flex:1;min-width:180px}.btn,button{display:inline-block;background:#c90900;color:white;border:0;border-radius:5px;padding:9px 12px;text-decoration:none;cursor:pointer;font:inherit}button{background:#444}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer;color:#aaa}details{margin-top:18px}.status{font-weight:bold;color:#ffd38a}@media print{body,article{background:white;color:black;padding:0}header,.actions,details,button{display:none}article{border:0;margin:0;break-inside:avoid}.muted,dt,.status{color:#333}body.printing article:not(.selected){display:none}.head img{background:white}}\n</style></head><body><main><header><h1>MAXHEADS / ORDERS</h1><a href="{{url_for(\'admin\')}}">← Artwork gallery</a><p class="muted">{{records|length}} saved orders · Sandbox payments marked paid after capture</p></header>\n{% for o,links in records %}{% set c=o.customer or {} %}<article><div class="top"><div><h2>{{o.id}}</h2><div class="muted">{{local_date(o.createdAt)}}</div></div><div><div class="total">${{o.total}}</div><div class="status">{{{\'pending_cash\':\'Cash pending\',\'pending_payment\':\'Payment pending\',\'paid\':\'PAID (sandbox)\'}.get(o.status,o.status)}}</div></div></div><div class="cols"><div><h3>Customer</h3><p><strong>{{c.name or \'—\'}}</strong><br>{{c.band or \'\'}}</p><p>{{c.email or \'—\'}}<br>{{c.phone or \'—\'}}</p><p>{{c.address or \'\'}}<br>{{c.city or \'\'}} {{c.state or \'\'}} {{c.zip or \'\'}}</p></div><div><h3>Order information</h3><dl><dt>Delivery</dt><dd>{{o.shipping or \'—\'}}</dd><dt>Payment method</dt><dd>{{o.paymentMethod or \'—\'}}</dd><dt>Email submission</dt><dd>{{o.emailStatus|default(\'unknown\')}}</dd><dt>Customer notes</dt><dd>{{c.notes or \'None\'}}</dd></dl></div></div><section><h3>Drumhead specifications</h3>{% for h in (o.heads or [o]) %}{% set label=\'Head \' ~ loop.index ~ \' artwork\' %}{% set match=links|selectattr(\'0\',\'equalto\',label)|list %}{% if not match and loop.first %}{% set match=links|selectattr(\'0\',\'equalto\',\'Artwork\')|list %}{% endif %}<div class="head">{% if match and match[0][1].lower().endswith((\'.png\',\'.jpg\',\'.jpeg\',\'.webp\')) %}<img loading="lazy" src="{{url_for(\'admin_thumb\',filename=match[0][1])}}" alt="Source artwork preview">{% endif %}<div class="spec"><h3>Head {{loop.index}} · {{h.size or o.size or \'—\'}}</h3><dl><dt>Port</dt><dd>{{h.port if h.port is defined else o.port or \'—\'}}</dd><dt>Grommet</dt><dd>{{h.grommet if h.grommet is defined else o.grommet or \'—\'}}</dd><dt>Background</dt><dd>{{h.backgroundColor or o.backgroundColor or \'—\'}}</dd><dt>Designer</dt><dd>{{h.engine or o.engine or \'—\'}}</dd></dl>{% if match %}<a class="btn" href="{{url_for(\'admin_download\',filename=match[0][1])}}">Download head artwork</a>{% endif %}</div></div>{% endfor %}</section><section class="actions">{% for label,name in links %}<a class="btn" href="{{url_for(\'admin_download\',filename=name)}}">Download {{label}}</a>{% endfor %}<button onclick="document.body.classList.add(\'printing\');this.closest(\'article\').classList.add(\'selected\');try{window.print()}finally{document.body.classList.remove(\'printing\');this.closest(\'article\').classList.remove(\'selected\')}">Print job ticket</button></section><details><summary>Technical order details</summary><pre>{{o|tojson(indent=2)}}</pre></details></article>{% else %}<p>No new orders saved yet.</p>{% endfor %}</main></body></html>\n', records=records, local_date=local_date)
+    return render_template_string('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Orders</title><style>\n*{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}main{max-width:1200px;margin:auto}a{color:inherit}header{border-bottom:3px solid #e10600;padding-bottom:18px}h1,h2,h3,p{margin:0 0 10px}article{background:#222;border:1px solid #444;border-radius:10px;padding:22px;margin:22px 0;overflow-wrap:anywhere}.top,.head,.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}.total{font-size:28px;font-weight:bold}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin:20px 0}.muted,dt{color:#aaa;font-size:13px}dd{margin:0 0 8px}dl{margin:0}section{border-top:1px solid #444;padding-top:16px;margin-top:16px}.head{align-items:flex-start;margin:14px 0}.head img{width:150px;height:150px;object-fit:contain;background:#333;border-radius:8px}.spec{flex:1;min-width:180px}.btn,button{display:inline-block;background:#c90900;color:white;border:0;border-radius:5px;padding:9px 12px;text-decoration:none;cursor:pointer;font:inherit}button{background:#444}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer;color:#aaa}details{margin-top:18px}.status{font-weight:bold;color:#ffd38a}@media print{body,article{background:white;color:black;padding:0}header,.actions,details,button{display:none}article{border:0;margin:0;break-inside:avoid}.muted,dt,.status{color:#333}body.printing article:not(.selected){display:none}.head img{background:white}}\n</style></head><body><main><header><h1>MAXHEADS / ORDERS</h1><a href="{{url_for(\'admin\')}}">← Artwork gallery</a><p class="muted">{{records|length}} saved orders · Sandbox payments marked paid after capture</p></header>\n{% for o,links in records %}{% set c=o.customer or {} %}<article><div class="top"><div><h2>{{o.id}}</h2><div class="muted">{{local_date(o.createdAt)}}</div></div><div><div class="total">${{o.total}}</div><div class="status">{{{\'pending_cash\':\'Cash pending\',\'pending_payment\':\'Payment pending\',\'paid\':\'PAID (sandbox)\'}.get(o.status,o.status)}}</div></div></div><div class="cols"><div><h3>Customer</h3><p><strong>{{c.name or \'—\'}}</strong><br>{{c.band or \'\'}}</p><p>{{c.email or \'—\'}}<br>{{c.phone or \'—\'}}</p><p>{{c.address or \'\'}}<br>{{c.city or \'\'}} {{c.state or \'\'}} {{c.zip or \'\'}}</p></div><div><h3>Order information</h3><dl><dt>Delivery</dt><dd>{{o.shipping or \'—\'}}</dd><dt>Payment method</dt><dd>{{o.paymentMethod or \'—\'}}</dd><dt>Email submission</dt><dd>{{o.emailStatus|default(\'unknown\')}}</dd><dt>Customer notes</dt><dd>{{c.notes or \'None\'}}</dd></dl></div></div><section><h3>Drumhead specifications</h3>{% for h in (o.heads or [o]) %}{% set label=\'Head \' ~ loop.index ~ \' artwork\' %}{% set match=links|selectattr(\'0\',\'equalto\',label)|list %}{% if not match and loop.first %}{% set match=links|selectattr(\'0\',\'equalto\',\'Artwork\')|list %}{% endif %}<div class="head">{% set prooflabel=\'Head \' ~ loop.index ~ \' layout proof\' %}{% set proof=links|selectattr(\'0\',\'equalto\',prooflabel)|list %}{% if proof %}<img src="{{url_for(\'admin_thumb\',filename=proof[0][1])}}" alt="Customer selected layout proof">{% elif match and match[0][1].lower().endswith((\'.png\',\'.jpg\',\'.jpeg\',\'.webp\')) %}<img loading="lazy" src="{{url_for(\'admin_thumb\',filename=match[0][1])}}" alt="Source artwork preview">{% endif %}<div class="spec"><h3>Head {{loop.index}} · {{h.size or o.size or \'—\'}}</h3><dl><dt>Port</dt><dd>{{h.port if h.port is defined else o.port or \'—\'}}</dd><dt>Grommet</dt><dd>{{h.grommet if h.grommet is defined else o.grommet or \'—\'}}</dd><dt>Background</dt><dd>{{h.backgroundColor or o.backgroundColor or \'—\'}}</dd><dt>Designer</dt><dd>{{h.engine or o.engine or \'—\'}}</dd></dl>{% if match %}<a class="btn" href="{{url_for(\'admin_download\',filename=match[0][1])}}">Download head artwork</a>{% endif %}</div></div>{% endfor %}</section><section class="actions">{% for label,name in links %}<a class="btn" href="{{url_for(\'admin_download\',filename=name)}}">Download {{label}}</a>{% endfor %}<button onclick="document.body.classList.add(\'printing\');this.closest(\'article\').classList.add(\'selected\');try{window.print()}finally{document.body.classList.remove(\'printing\');this.closest(\'article\').classList.remove(\'selected\')}">Print job ticket</button></section><details><summary>Technical order details</summary><pre>{{o|tojson(indent=2)}}</pre></details></article>{% else %}<p>No new orders saved yet.</p>{% endfor %}</main></body></html>\n', records=records, local_date=local_date)
 
 @app.route('/api/upload', methods=['POST'])
 def upload():
@@ -621,6 +622,12 @@ PROOF LOGO
 — MaxHeads
 """
 
+    attachments = []
+    for i, head in enumerate(heads):
+        proof = head.get('layoutProof') or ''
+        name = Path(proof).name
+        if proof == '/uploads/' + name and name.startswith('layout-') and (UPLOADS / name).is_file():
+            attachments.append({'filename': f'Head-{i+1}-layout-proof.png', 'content': base64.b64encode((UPLOADS / name).read_bytes()).decode('ascii')})
     resend_key = os.getenv('RESEND_API_KEY')
     if not resend_key:
         print('=== ORDER EMAIL (no Resend key) ===')
@@ -636,7 +643,8 @@ PROOF LOGO
                 'from': 'MaxHeads Orders <orders@maxheads.com>',
                 'to': [to_email],
                 'subject': subject,
-                'text': body
+                'text': body,
+                'attachments': attachments
             },
             timeout=15
         ).raise_for_status()
@@ -676,6 +684,33 @@ MaxHeads"""
         return False
     
 
+def store_layout_proofs(heads):
+    from PIL import Image
+    for head in heads:
+        proof = head.pop('layoutProof', None)
+        if not isinstance(proof, str) or not proof.startswith('data:image/png;base64,') or len(proof) > 3000000:
+            raise ValueError('Missing or invalid approved layout proof.')
+        try:
+            raw = base64.b64decode(proof.split(',', 1)[1], validate=True)
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.format != 'PNG' or im.size != (640, 640):
+                    raise ValueError('Invalid proof dimensions.')
+                im.load()
+                buf = io.BytesIO()
+                im.convert('RGBA').save(buf, format='PNG')
+            raw = buf.getvalue()
+        except Exception as exc:
+            raise ValueError('Invalid layout proof image.') from exc
+        name = 'layout-' + hashlib.sha256(raw).hexdigest() + '.png'
+        temp = UPLOADS / (uuid.uuid4().hex + '.tmp')
+        try:
+            temp.write_bytes(raw)
+            temp.replace(UPLOADS / name)
+        finally:
+            temp.unlink(missing_ok=True)
+        head['layoutProof'] = '/uploads/' + name
+
+
 def validated_price(data):
     heads = data.get('heads')
     if not isinstance(heads, list) or not 1 <= len(heads) <= 50:
@@ -702,6 +737,7 @@ def create_order():
         return jsonify({'error': 'Invalid order'}), 400
     try:
         total = validated_price(data)
+        store_layout_proofs(data['heads'])
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     if data.get('paymentMethod') not in ('cash', 'paypal'):
