@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1064,7 +1065,7 @@
     </div>
 
     <div class="bottom-bar">
-      <button class="btn btn-primary" onclick="go('info')">THIS IS THE ONE →</button>
+      <button class="btn btn-primary" onclick="approveLayout()">THIS IS THE ONE →</button>
       <button class="btn" onclick="document.getElementById('logoUpload').click()" style="margin-top:10px;background:#fff;color:#e10600;border:none;font-weight:600;">DESIGN YOUR HEAD, UPLOAD YOUR LOGO — WE'LL SEND A PROOF</button>
       <input type="file" id="logoUpload" accept="image/*" style="display:none;" onchange="uploadProofLogo(this)" />
       <div id="proofLogoStatus" style="text-align:center;font-size:13px;color:#888;margin-top:8px;"></div>
@@ -1176,7 +1177,7 @@
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(id).classList.add('active');
       window.scrollTo(0, 0);
-      if (id === 'preview') { updatePreview(); updatePreviewPort(); }
+      if (id === 'preview') { approvedLayout = null; updatePreview(); updatePreviewPort(); }
       if (id === 'review') { renderHeadsSummary(); updateTotal(); fillReviewPreview(); }
     }
 
@@ -1306,6 +1307,32 @@
       updateTotal();
     }
 
+    let approvedLayout = null;
+    async function approveLayout() {
+      const mask = document.getElementById('clipMask'), art = document.getElementById('finalArt'), port = document.getElementById('previewPort');
+      try {
+        if (art.getAttribute('src')) { try { await art.decode(); } catch(e) { throw new Error('Artwork cannot be previewed. Please use a PNG or JPEG preview.'); } }
+        const r = mask.getBoundingClientRect(), canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 640;
+        const c = canvas.getContext('2d'), k = 640/r.width;
+        c.scale(k,k); c.beginPath(); c.arc(r.width/2,r.height/2,r.width/2,0,Math.PI*2); c.clip();
+        c.fillStyle = getComputedStyle(mask).backgroundColor; c.fillRect(0,0,r.width,r.height);
+        if (art.naturalWidth) {
+          const a = getComputedStyle(art), m = new DOMMatrix(a.transform === 'none' ? undefined : a.transform);
+          const w = parseFloat(a.width), h = parseFloat(a.height);
+          c.save(); c.translate(parseFloat(a.left)+w/2,parseFloat(a.top)+h/2); c.transform(m.a,m.b,m.c,m.d,m.e,m.f); c.drawImage(art,-w/2,-h/2,w,h); c.restore();
+        }
+        if (getComputedStyle(port).display !== 'none') {
+          const b = port.getBoundingClientRect(), x=b.left-r.left+b.width/2,y=b.top-r.top+b.height/2,rad=b.width/2;
+          const finish = currentHead().grommet;
+          c.beginPath(); c.arc(x,y,rad,0,Math.PI*2);
+          if(finish==='Chrome' && c.createConicGradient){const g=c.createConicGradient(-Math.PI/2+35*Math.PI/180,x,y); ['#f8f8f8','#777','#ddd','#555','#fff','#999','#f8f8f8'].forEach((v,i)=>g.addColorStop(i/6,v));c.fillStyle=g;}
+          else c.fillStyle=finish==='White'?'#f5f5f5':finish==='Black'?'#292929':finish==='Chrome'?'#aaa':'#080808';
+          c.fill(); c.beginPath();c.arc(x,y,rad*(finish==='None'?1:.8145),0,Math.PI*2);c.fillStyle='#080808';c.fill();
+        }
+        approvedLayout=canvas.toDataURL('image/png'); go('info');
+      } catch(e) { alert(e.message || 'Could not capture layout. Please try again.'); }
+    }
     function currentHead() {
       const sections = document.querySelectorAll('.options-section');
       return {
@@ -1313,6 +1340,7 @@
         port: sections[0]?.querySelector('.chip.selected')?.textContent.trim() || 'None',
         grommet: sections[1]?.querySelector('.chip.selected')?.textContent.trim() || 'None',
         backgroundColor: headBackground,
+        layoutProof: approvedLayout,
         design: window.uploadedFile?.path || window.grokImageUrl || null,
         engine: window.uploadedFile ? 'upload' : window.designEngine,
         proofLogo: window.proofLogo || window.originalDesignLogo || null,
@@ -1544,6 +1572,7 @@
       };
       const heads = window.orderHeads || [];
       const current = currentHead();
+      if (!current.layoutProof || heads.some(h => !h.layoutProof)) { alert('Please approve each head layout before checkout.'); return; }
       const pickup = document.getElementById('storePickup').checked;
       if (method === 'cash' && !pickup) return;
       const btn = document.getElementById(method === 'cash' ? 'cashBtn' : 'payBtn');
