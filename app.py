@@ -658,6 +658,7 @@ Address: {c.get('address', '—')}
 City:    {c.get('city', '—')}, {c.get('state', '—')} {c.get('zip', '—')}
 Band:    {c.get('band', '—')}
 Notes:   {c.get('notes', '—')}
+Message to the crew: {c.get('crewMessage', '—')}
 
 ORDER
 {heads_text}
@@ -792,6 +793,22 @@ def create_order():
         total = validated_price(data)
         if not isinstance(data.get('customer'), dict):
             raise ValueError('Invalid customer details.')
+        customer = data['customer']
+        for key in ('name','email','phone','address','city','state','zip','band','notes','crewMessage'):
+            value = customer.get(key, '')
+            if not isinstance(value, str) or len(value) > 10000:
+                raise ValueError('Invalid customer details.')
+            customer[key] = value.strip()
+        if sum(ch.isalpha() for ch in customer['name']) < 2:
+            raise ValueError('Please enter your name.')
+        if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', customer['email']):
+            raise ValueError('Please enter a valid email.')
+        if not re.fullmatch(r'[+\d().\s-]+', customer['phone']) or not re.fullmatch(r'1?[0-9]{10}', re.sub(r'\D', '', customer['phone'])):
+            raise ValueError('Please enter a valid phone number.')
+        if not data['pickup'] and not all(customer[k] for k in ('address','city','state','zip')):
+            raise ValueError('Please complete your shipping address.')
+        if len(customer['crewMessage']) > 2000:
+            raise ValueError('Personal message is too long.')
         if any(not owns(name) for name in artwork_references(data)):
             raise ValueError('Artwork belongs to another session. Please upload it again.')
         store_layout_proofs(data['heads'])
