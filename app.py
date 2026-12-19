@@ -539,7 +539,7 @@ def admin_orders():
             return dt.astimezone(ZoneInfo('America/Chicago')).strftime('%b %d, %Y · %I:%M %p %Z')
         except (ValueError, TypeError, KeyError):
             return value or '—'
-    return render_template_string('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Orders</title><style>\n*{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}main{max-width:1200px;margin:auto}a{color:inherit}header{border-bottom:3px solid #e10600;padding-bottom:18px}h1,h2,h3,p{margin:0 0 10px}article{background:#222;border:1px solid #444;border-radius:10px;padding:22px;margin:22px 0;overflow-wrap:anywhere}.top,.head,.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}.total{font-size:28px;font-weight:bold}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin:20px 0}.muted,dt{color:#aaa;font-size:13px}dd{margin:0 0 8px}dl{margin:0}section{border-top:1px solid #444;padding-top:16px;margin-top:16px}.head{align-items:flex-start;margin:14px 0}.head img{width:150px;height:150px;object-fit:contain;background:#333;border-radius:8px}.spec{flex:1;min-width:180px}.btn,button{display:inline-block;background:#c90900;color:white;border:0;border-radius:5px;padding:9px 12px;text-decoration:none;cursor:pointer;font:inherit}button{background:#444}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer;color:#aaa}details{margin-top:18px}.status{font-weight:bold;color:#ffd38a}@media print{body,article{background:white;color:black;padding:0}header,.actions,details,button{display:none}article{border:0;margin:0;break-inside:avoid}.muted,dt,.status{color:#333}body.printing article:not(.selected){display:none}.head img{background:white}}\n</style></head><body><main><header><h1>MAXHEADS / ORDERS</h1><a href="{{url_for(\'admin\')}}">← Artwork gallery</a><p class="muted">{{records|length}} saved orders · Sandbox payments marked paid after capture</p></header>\n{% for o,links in records %}{% set c=o.customer or {} %}<article><div class="top"><div><h2>{{o.id}}</h2><div class="muted">{{local_date(o.createdAt)}}</div></div><div><div class="total">${{o.total}}</div><div class="status">{{{\'pending_cash\':\'Cash pending\',\'pending_payment\':\'Payment pending\',\'paid\':\'PAID (sandbox)\'}.get(o.status,o.status)}}</div></div></div><div class="cols"><div><h3>Customer</h3><p><strong>{{c.name or \'—\'}}</strong><br>{{c.band or \'\'}}</p><p>{{c.email or \'—\'}}<br>{{c.phone or \'—\'}}</p><p>{{c.address or \'\'}}<br>{{c.city or \'\'}} {{c.state or \'\'}} {{c.zip or \'\'}}</p></div><div><h3>Order information</h3><dl><dt>Delivery</dt><dd>{{o.shipping or \'—\'}}</dd><dt>Payment method</dt><dd>{{o.paymentMethod or \'—\'}}</dd><dt>Email submission</dt><dd>{{o.emailStatus|default(\'unknown\')}}</dd><dt>Customer notes</dt><dd>{{c.notes or \'None\'}}</dd></dl></div></div><section><h3>Drumhead specifications</h3>{% for h in (o.heads or [o]) %}{% set label=\'Head \' ~ loop.index ~ \' artwork\' %}{% set match=links|selectattr(\'0\',\'equalto\',label)|list %}{% if not match and loop.first %}{% set match=links|selectattr(\'0\',\'equalto\',\'Artwork\')|list %}{% endif %}<div class="head">{% set prooflabel=\'Head \' ~ loop.index ~ \' layout proof\' %}{% set proof=links|selectattr(\'0\',\'equalto\',prooflabel)|list %}{% if proof %}<img src="{{url_for(\'admin_thumb\',filename=proof[0][1])}}" alt="Customer selected layout proof">{% elif match and match[0][1].lower().endswith((\'.png\',\'.jpg\',\'.jpeg\',\'.webp\')) %}<img loading="lazy" src="{{url_for(\'admin_thumb\',filename=match[0][1])}}" alt="Source artwork preview">{% endif %}<div class="spec"><h3>Head {{loop.index}} · {{h.size or o.size or \'—\'}}</h3><dl><dt>Port</dt><dd>{{h.port if h.port is defined else o.port or \'—\'}}</dd><dt>Grommet</dt><dd>{{h.grommet if h.grommet is defined else o.grommet or \'—\'}}</dd><dt>Background</dt><dd>{{h.backgroundColor or o.backgroundColor or \'—\'}}</dd><dt>Designer</dt><dd>{{h.engine or o.engine or \'—\'}}</dd></dl>{% if match %}<a class="btn" href="{{url_for(\'admin_download\',filename=match[0][1])}}">Download head artwork</a>{% endif %}</div></div>{% endfor %}</section><section class="actions">{% for label,name in links %}<a class="btn" href="{{url_for(\'admin_download\',filename=name)}}">Download {{label}}</a>{% endfor %}<button onclick="document.body.classList.add(\'printing\');this.closest(\'article\').classList.add(\'selected\');try{window.print()}finally{document.body.classList.remove(\'printing\');this.closest(\'article\').classList.remove(\'selected\')}">Print job ticket</button></section><details><summary>Technical order details</summary><pre>{{o|tojson(indent=2)}}</pre></details></article>{% else %}<p>No new orders saved yet.</p>{% endfor %}</main></body></html>\n', records=records, local_date=local_date)
+    return render_template_string('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaxHeads Orders</title><style>\n*{box-sizing:border-box}body{background:#111;color:#eee;font:15px system-ui;margin:0;padding:24px}main{max-width:1200px;margin:auto}a{color:inherit}header{border-bottom:3px solid #e10600;padding-bottom:18px}h1,h2,h3,p{margin:0 0 10px}article{background:#222;border:1px solid #444;border-radius:10px;padding:22px;margin:22px 0;overflow-wrap:anywhere}.top,.head,.actions{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.top{justify-content:space-between}.total{font-size:28px;font-weight:bold}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin:20px 0}.muted,dt{color:#aaa;font-size:13px}dd{margin:0 0 8px}dl{margin:0}section{border-top:1px solid #444;padding-top:16px;margin-top:16px}.head{align-items:flex-start;margin:14px 0}.head img{width:150px;height:150px;object-fit:contain;background:#333;border-radius:8px}.spec{flex:1;min-width:180px}.btn,button{display:inline-block;background:#c90900;color:white;border:0;border-radius:5px;padding:9px 12px;text-decoration:none;cursor:pointer;font:inherit}button{background:#444}pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer;color:#aaa}details{margin-top:18px}.status{font-weight:bold;color:#ffd38a}@media print{body,article{background:white;color:black;padding:0}header,.actions,details,button{display:none}article{border:0;margin:0;break-inside:avoid}.muted,dt,.status{color:#333}body.printing article:not(.selected){display:none}.head img{background:white}}\n</style></head><body><main><header><h1>MAXHEADS / ORDERS</h1><a href="{{url_for(\'admin\')}}">← Artwork gallery</a><p class="muted">{{records|length}} saved orders · PayPal payments marked paid after verified capture</p></header>\n{% for o,links in records %}{% set c=o.customer or {} %}<article><div class="top"><div><h2>{{o.id}}</h2><div class="muted">{{local_date(o.createdAt)}}</div></div><div><div class="total">${{o.total}}</div><div class="status">{{{\'pending_cash\':\'Cash pending\',\'pending_payment\':\'Payment pending\',\'paid\':(\'PAID (live)\' if o.paypalMode == \'live\' else \'PAID (sandbox)\')}.get(o.status,o.status)}}</div></div></div><div class="cols"><div><h3>Customer</h3><p><strong>{{c.name or \'—\'}}</strong><br>{{c.band or \'\'}}</p><p>{{c.email or \'—\'}}<br>{{c.phone or \'—\'}}</p><p>{{c.address or \'\'}}<br>{{c.city or \'\'}} {{c.state or \'\'}} {{c.zip or \'\'}}</p></div><div><h3>Order information</h3><dl><dt>Delivery</dt><dd>{{o.shipping or \'—\'}}</dd><dt>Payment method</dt><dd>{{o.paymentMethod or \'—\'}}</dd><dt>Email submission</dt><dd>{{o.emailStatus|default(\'unknown\')}}</dd><dt>Customer notes</dt><dd>{{c.notes or \'None\'}}</dd></dl></div></div><section><h3>Drumhead specifications</h3>{% for h in (o.heads or [o]) %}{% set label=\'Head \' ~ loop.index ~ \' artwork\' %}{% set match=links|selectattr(\'0\',\'equalto\',label)|list %}{% if not match and loop.first %}{% set match=links|selectattr(\'0\',\'equalto\',\'Artwork\')|list %}{% endif %}<div class="head">{% set prooflabel=\'Head \' ~ loop.index ~ \' layout proof\' %}{% set proof=links|selectattr(\'0\',\'equalto\',prooflabel)|list %}{% if proof %}<img src="{{url_for(\'admin_thumb\',filename=proof[0][1])}}" alt="Customer selected layout proof">{% elif match and match[0][1].lower().endswith((\'.png\',\'.jpg\',\'.jpeg\',\'.webp\')) %}<img loading="lazy" src="{{url_for(\'admin_thumb\',filename=match[0][1])}}" alt="Source artwork preview">{% endif %}<div class="spec"><h3>Head {{loop.index}} · {{h.size or o.size or \'—\'}}</h3><dl><dt>Port</dt><dd>{{h.port if h.port is defined else o.port or \'—\'}}</dd><dt>Grommet</dt><dd>{{h.grommet if h.grommet is defined else o.grommet or \'—\'}}</dd><dt>Background</dt><dd>{{h.backgroundColor or o.backgroundColor or \'—\'}}</dd><dt>Designer</dt><dd>{{h.engine or o.engine or \'—\'}}</dd></dl>{% if match %}<a class="btn" href="{{url_for(\'admin_download\',filename=match[0][1])}}">Download head artwork</a>{% endif %}</div></div>{% endfor %}</section><section class="actions">{% for label,name in links %}<a class="btn" href="{{url_for(\'admin_download\',filename=name)}}">Download {{label}}</a>{% endfor %}<button onclick="document.body.classList.add(\'printing\');this.closest(\'article\').classList.add(\'selected\');try{window.print()}finally{document.body.classList.remove(\'printing\');this.closest(\'article\').classList.remove(\'selected\')}">Print job ticket</button></section><details><summary>Technical order details</summary><pre>{{o|tojson(indent=2)}}</pre></details></article>{% else %}<p>No new orders saved yet.</p>{% endfor %}</main></body></html>\n', records=records, local_date=local_date)
 
 @app.route('/api/upload', methods=['POST'])
 def upload():
@@ -625,6 +625,11 @@ def generate_order_pdf(order):
         print(f'PDF gen failed: {e}')
         return None
 
+def payment_status(order):
+    if order.get('status') == 'paid':
+        return 'PAID (live)' if order.get('paypalMode') == 'live' else 'PAID (sandbox)'
+    return 'Cash pending' if order.get('status') == 'pending_cash' else 'Payment pending'
+
 def send_order_email(order):
     """Send order notification with PDF attachment."""
     to_email = os.getenv('ORDER_EMAIL', 'heads@maxheads.com')
@@ -665,6 +670,7 @@ ORDER
 Shipping: {order.get('shipping', '—')}
 Total:    ${order.get('total', '—')}
 Payment:  {order.get('paymentMethod', 'PayPal')}
+Status:   {payment_status(order)}
 Engine:   {order.get('engine', 'grok')}
 
 ARTWORK
@@ -721,6 +727,7 @@ We got your MaxHeads order.
 Order: {order['id']}
 {heads_text}
 Total: ${order.get('total', '—')}
+Payment: {payment_status(order)}
 
 We'll send a proof before anything gets printed.
 Questions? Reply to this email or hit heads@maxheads.com.
@@ -861,17 +868,21 @@ def create_order():
         app.logger.exception('Could not update email status; original order remains saved')
     return jsonify({'orderId': order['id'], 'order': order})
 
-# Sandbox-only checkout. Durable request IDs and file locks protect retries.
+# Sandbox and live checkout. Durable request IDs and file locks protect retries.
 @contextmanager
 def payment_lock(key):
     with (ORDER_DIR / (key + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
+def paypal_mode():
+    mode = os.getenv('PAYPAL_MODE', 'sandbox').strip().lower()
+    if mode not in ('sandbox', 'live'):
+        raise ValueError('Invalid PayPal mode.')
+    return mode
+
 def paypal_call(method, path, payload=None, request_id=None):
-    if os.getenv('PAYPAL_MODE', 'sandbox') != 'sandbox':
-        raise ValueError('This build supports sandbox only.')
-    base = 'https://api-m.sandbox.paypal.com'
+    base = {'sandbox': 'https://api-m.sandbox.paypal.com', 'live': 'https://api-m.paypal.com'}[paypal_mode()]
     token = requests.post(base + '/v1/oauth2/token', auth=(os.environ['PAYPAL_CLIENT_ID'], os.environ['PAYPAL_CLIENT_SECRET']), data={'grant_type':'client_credentials'}, timeout=20)
     token.raise_for_status()
     headers = {'Authorization':'Bearer ' + token.json()['access_token'], 'Content-Type':'application/json', 'Prefer':'return=representation'}
@@ -892,7 +903,10 @@ def begin_paypal(data, order):
                 order = json.loads(path.read_text())
             else:
                 order['checkoutKey'] = key
+                order['paypalMode'] = paypal_mode()
                 save_order(order)
+            if order.get('paypalMode', 'sandbox') != paypal_mode():
+                return jsonify(error='Checkout belongs to a different payment environment. Start a new checkout.'), 409
             if order['status'] == 'paid':
                 return jsonify(error='This order is already paid.'), 409
             if order.get('paypalOrderId') and order.get('approvalUrl'):
@@ -904,7 +918,7 @@ def begin_paypal(data, order):
             save_order(order)
             return jsonify(approvalUrl=order['approvalUrl'])
     except Exception:
-        app.logger.exception('Sandbox order creation failed')
+        app.logger.exception('PayPal order creation failed')
         return jsonify(error='PayPal could not start. Retry the same checkout.'), 502
 
 @app.route('/api/paypal/capture', methods=['POST'])
@@ -917,8 +931,12 @@ def paypal_capture():
             path = ORDER_DIR / ('MH-'+key.upper()+'.json')
             if not path.exists(): return jsonify(error='Order not found.'),404
             order = json.loads(path.read_text())
+            if order.get('paypalMode', 'sandbox') != paypal_mode():
+                return jsonify(error='Payment environment mismatch. Contact MaxHeads.'), 409
             pid = order.get('paypalOrderId')
             if not pid or pid != data.get('paypalOrderId'): return jsonify(error='Payment does not match order.'),400
+            if order.get('paypalMode', 'sandbox') != paypal_mode():
+                return jsonify(error='Checkout belongs to a different payment environment. Start a new checkout.'), 409
             if order['status'] == 'paid': return jsonify(orderId=order['id'],status='paid')
             result = paypal_call('GET','/v2/checkout/orders/'+pid)
             if result.get('status') == 'APPROVED':
@@ -927,13 +945,13 @@ def paypal_capture():
             captures = units[0].get('payments',{}).get('captures',[]) if len(units)==1 else []
             if result.get('status') != 'COMPLETED' or len(captures)!=1 or units[0].get('custom_id') != order['id'] or captures[0].get('status') != 'COMPLETED' or captures[0].get('amount') != {'currency_code':'USD','value':f"{order['total']:.2f}"}:
                 return jsonify(error='Payment not confirmed. Do not place another order; contact MaxHeads.'),409
-            order.update(status='paid',captureId=captures[0]['id'],emailStatus='not_attempted')
+            order.update(status='paid',paypalMode=paypal_mode(),captureId=captures[0]['id'],emailStatus='not_attempted')
             save_order(order)
             order['emailStatus'] = 'submitted' if send_order_email(order) else 'failed'
             save_order(order)
             return jsonify(orderId=order['id'],status='paid')
     except Exception:
-        app.logger.exception('Sandbox capture failed')
+        app.logger.exception('PayPal capture failed')
         return jsonify(error='Payment confirmation unavailable. Retry confirmation, not a new order.'),502
 
 if __name__ == '__main__':
